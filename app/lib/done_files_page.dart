@@ -28,7 +28,11 @@ class _DoneFilesPageState extends State<DoneFilesPage> {
 
   static String _two(int n) => n.toString().padLeft(2, '0');
   static String _time(DateTime d) => '${_two(d.hour)}:${_two(d.minute)}:${_two(d.second)}';
-  static String _day(DateTime d) => '${d.year}-${_two(d.month)}-${_two(d.day)}';
+  /// Recording day as the notes count it: 04:00-04:00, so 00:30 belongs to the evening before.
+  static String _day(DateTime t) {
+    final d = t.subtract(const Duration(hours: 4));
+    return '${d.year}-${_two(d.month)}-${_two(d.day)}';
+  }
 
   static String _length(Duration d) {
     if (d.inMinutes >= 1) return '約 ${d.inMinutes} 分';
@@ -43,7 +47,7 @@ class _DoneFilesPageState extends State<DoneFilesPage> {
         builder: (c, setLocal) => AlertDialog(
           title: Text('${_selected.length} 件を文字起こしし直しますか?'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('選んだ録音をまとめて文字起こしし、先頭の録音の日付と同じタイトルのノートに書き込みます。'),
+            const Text('選んだ録音をまとめて文字起こしし、日ごと(午前 4 時区切り)のノートに書き込みます。複数の日を選んでも、日ごとに別のノートになります。'),
             const SizedBox(height: 8),
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
@@ -52,7 +56,7 @@ class _DoneFilesPageState extends State<DoneFilesPage> {
               onChanged: (v) => setLocal(() => replace = v == true),
               title: const Text('ノートの本文を置き換える'),
               subtitle: Text(replace
-                  ? 'いまのノートの本文は消えて、選んだ録音の文字だけになります。その日の録音を、すべて選んでください。'
+                  ? 'その日のノートの本文は消えて、選んだ録音の文字だけになります。その日の録音を、すべて選んでください(日付の見出しの「この日をすべて選ぶ」が便利です)。'
                   : 'ノートの末尾に追記します。すでにノートにある時間帯を選ぶと、同じ内容が重複して入ります。'),
             ),
           ]),

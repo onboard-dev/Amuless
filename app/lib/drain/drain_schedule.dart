@@ -184,6 +184,9 @@ class DrainSchedule {
   static Future<List<String>> exportWav(List<String> names) async =>
       ((await _channel.invokeListMethod<String>('exportWav', {'names': names})) ?? const <String>[]);
 
+  /// Gives up on the recordings waiting for transcription and files them back as processed. Returns how many.
+  static Future<int> cancelPending() async => (await _channel.invokeMethod<int>('cancelPending')) ?? 0;
+
   /// Puts the named done recordings back in the queue and starts a transcription run. Returns how many,
   /// or -1 when a run is in progress / files are already waiting. With [replace] the day's note body is
   /// replaced instead of appended to.

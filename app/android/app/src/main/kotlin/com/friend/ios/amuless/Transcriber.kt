@@ -87,10 +87,13 @@ object Transcriber {
     private const val RETRY_MS = 2 * 60_000L
     /** Set when the user re-queued recordings in "replace" mode; consumed by the next successful note write. */
     const val REPLACE_NEXT = "replace_next"
+    /** A recording day runs from this hour to the same hour next day (04:00-04:00). */
+    private const val NOTE_DAY_CUTOFF_HOUR = 4L
     private const val KEEP_DONE_DAYS = 7L
     private const val WAKELOCK_MS = 90 * 60_000L
 
     private val running = AtomicBoolean(false)
+    @Volatile private var cancelRequested = false
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "amuless-transcribe").apply { isDaemon = true } }
 
     data class State(val running: Boolean, val result: String, val error: String, val at: Long, val pending: Int)
@@ -137,6 +140,32 @@ object Transcriber {
         return nowMs >= prefs(context).getLong("next_attempt_at", 0L)
     }
 
+    /**
+     * Gives up on everything waiting to be transcribed: the `.bin` files go back to `.bin.done` (kept 7 days,
+     * can be re-queued from "処理済みの録音") and their partial transcripts are dropped. A run in progress
+     * notices at its next file boundary. Returns how many files were waiting.
+     */
+    fun cancelPending(context: Context): Int {
+        val dir = audioDir(context.applicationContext) ?: return 0
+        if (running.get()) {
+            cancelRequested = true
+            return RecordingFiles.pending(dir).size
+        }
+        return markPendingDone(context.applicationContext, dir)
+    }
+
+    private fun markPendingDone(context: Context, dir: File): Int {
+        val files = RecordingFiles.pending(dir)
+        for (bin in files) {
+            RecordingFiles.transcriptCache(bin).delete()
+            bin.renameTo(File(bin.parentFile, bin.name + RecordingFiles.DONE_SUFFIX))
+        }
+        prefs(context).edit().putBoolean(REPLACE_NEXT, false).apply()
+        record(context, "cancelled")
+        EventLog.add(context, "文字起こしの待機を取り消し: ${files.size} 件を処理済みに戻した")
+        return files.size
+    }
+
     /** Starts a run in the background unless one is already running. [manual] ignores the back-off. */
     fun kick(context: Context, manual: Boolean = false) {
         val app = context.applicationContext
@@ -153,6 +182,7 @@ object Transcriber {
                 record(app, "error", "予期しないエラー: ${e.javaClass.simpleName}", retryable = true)
             } finally {
                 if (lock.isHeld) lock.release()
+                cancelRequested = false
                 running.set(false)
             }
         }
@@ -173,6 +203,7 @@ object Transcriber {
         // 1) transcribe every file (cached per file)
         val all = ArrayList<Pair<Long, List<Segment>>>() // startSec to segments
         for (bin in files) {
+            if (cancelRequested) { markPendingDone(context, dir); return }
             val start = RecordingFiles.startSec(bin)!!
             val cache = RecordingFiles.transcriptCache(bin)
             val segments = try {
@@ -191,31 +222,40 @@ object Transcriber {
             all.add(start to segments)
         }
 
-        // 2) one note for the whole run
-        val withText = all.filter { it.second.isNotEmpty() }
-        if (withText.isNotEmpty()) {
-            val first = withText.first().first
-            val zone = ZoneId.systemDefault()
-            val title = ZonedDateTime.ofInstant(Instant.ofEpochSecond(first), zone)
-                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-            val createdAt = ZonedDateTime.ofInstant(Instant.ofEpochSecond(first), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-            try {
-                memoria.upsertNote(title, NoteHtml.build(withText, zone), createdAt, replace = prefs(context).getBoolean(REPLACE_NEXT, false))
-                prefs(context).edit().putBoolean(REPLACE_NEXT, false).apply()
-            } catch (e: MemoriaException) {
-                Log.w(TAG, "memoria failed: ${e.message}")
-                record(context, "memoria_failed", e.message.orEmpty(), retryable = e.retryable)
-                return
+        if (cancelRequested) { markPendingDone(context, dir); return }
+
+        // 2) one note per recording day (a day runs 04:00-04:00, so the small hours belong to the evening before).
+        //    Each day's files are filed as done as soon as its note is written, so a failure on a later day
+        //    never makes a retry write an earlier day twice.
+        val zone = ZoneId.systemDefault()
+        val replace = prefs(context).getBoolean(REPLACE_NEXT, false)
+        val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+        val byDay = all.indices.groupBy { ZonedDateTime.ofInstant(Instant.ofEpochSecond(all[it].first), zone).minusHours(NOTE_DAY_CUTOFF_HOUR).toLocalDate() }
+        var notes = 0
+        for ((day, idxs) in byDay) {
+            val withText = idxs.map { all[it] }.filter { it.second.isNotEmpty() }
+            if (withText.isNotEmpty()) {
+                val first = withText.first().first
+                val createdAt = ZonedDateTime.ofInstant(Instant.ofEpochSecond(first), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                try {
+                    memoria.upsertNote(day.format(fmt), NoteHtml.build(withText, zone), createdAt, replace = replace)
+                    notes++
+                } catch (e: MemoriaException) {
+                    Log.w(TAG, "memoria failed: ${e.message}")
+                    record(context, "memoria_failed", e.message.orEmpty(), retryable = e.retryable)
+                    return
+                }
+            }
+            // 3) this day is done: keep the audio for a few days, drop the transcript caches
+            for (i in idxs) {
+                val bin = files[i]
+                RecordingFiles.transcriptCache(bin).delete()
+                bin.renameTo(File(bin.parentFile, bin.name + RecordingFiles.DONE_SUFFIX))
             }
         }
-
-        // 3) done: keep the audio for a few days, drop the transcript caches
-        for (bin in files) {
-            RecordingFiles.transcriptCache(bin).delete()
-            bin.renameTo(File(bin.parentFile, bin.name + RecordingFiles.DONE_SUFFIX))
-        }
-        record(context, if (withText.isEmpty()) "no_speech" else "ok")
-        Log.i(TAG, "done: ${files.size} file(s), ${withText.size} with speech")
+        prefs(context).edit().putBoolean(REPLACE_NEXT, false).apply()
+        record(context, if (notes == 0) "no_speech" else "ok")
+        Log.i(TAG, "done: ${files.size} file(s), $notes note(s)")
     }
 
     private fun transcribeFile(context: Context, bin: File, whisper: WhisperClient): List<Segment> {

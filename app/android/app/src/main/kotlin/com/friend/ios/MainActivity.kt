@@ -176,6 +176,7 @@ class MainActivity : FlutterActivity() {
                         main.post { result.success(paths) }
                     }.start()
                 }
+                "cancelPending" -> result.success(Transcriber.cancelPending(applicationContext))
                 "requeueDone" -> {
                     val dir = Transcriber.audioDir(applicationContext)
                     val names = call.argument<List<String>>("names").orEmpty()

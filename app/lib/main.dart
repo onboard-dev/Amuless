@@ -131,6 +131,7 @@ class _HomePageState extends State<HomePage> {
     final what = switch (d.transcribeResult) {
       'ok' => 'memoria に保存しました',
       'no_speech' => '話し声なし',
+      'cancelled' => '待機を取り消しました',
       'not_configured' => '設定が未入力です',
       'whisper_failed' => '文字起こしに失敗(自動で再試行)',
       'memoria_failed' => 'memoria への保存に失敗',
@@ -145,7 +146,8 @@ class _HomePageState extends State<HomePage> {
     if (d == null) return const SizedBox.shrink();
     final label = _transcribeLabel(d);
     return Card(
-      child: ListTile(
+      child: Column(children: [
+        ListTile(
         leading: Icon(d.transcribing ? Icons.hourglass_top : Icons.notes),
         title: const Text('文字起こし → memoria'),
         subtitle: Text([
@@ -163,7 +165,35 @@ class _HomePageState extends State<HomePage> {
                 },
           child: const Text('今すぐ'),
         ),
-      ),
+        ),
+        if (d.pendingFiles > 0)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 4),
+              child: TextButton.icon(
+                icon: const Icon(Icons.cancel_outlined),
+                label: Text('待機中の ${d.pendingFiles} 件を取り消す(処理済みに戻す)'),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: Text('待機中の ${d.pendingFiles} 件を取り消しますか?'),
+                      content: const Text('文字起こしは中止され、録音は「処理済みの録音」に戻ります(7 日間残ります)。文字起こしは、そこから選んで、やり直せます。'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('やめる')),
+                        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('取り消す')),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  await DrainSchedule.cancelPending();
+                  await _pollStatus();
+                },
+              ),
+            ),
+          ),
+      ]),
     );
   }
 

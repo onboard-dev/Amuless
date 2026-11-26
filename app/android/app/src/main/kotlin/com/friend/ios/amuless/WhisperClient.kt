@@ -33,10 +33,27 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
         "接続できません(${e.javaClass.simpleName}): Tailscale がオンか確認してください"
     }
 
+    /**
+     * True when this server is the Amuless VAD server (tools/vad_proxy), which takes the raw `.bin`
+     * recordings and decodes them itself, so the phone can skip the slow decode + resample and upload
+     * about 1/12 of the data. Plain Whisper servers (mlx-audio, OpenAI) answer 404.
+     */
+    fun supportsOpusBin(): Boolean = try {
+        val req = Request.Builder().url("$baseUrl/amuless").get().build()
+        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use { it.code in 200..299 && it.body?.string().orEmpty().contains("\"opus_bin\":true") }
+    } catch (_: IOException) {
+        false
+    }
+
+    /** Sends a raw Opus `.bin` recording (see [supportsOpusBin]). */
     @Throws(IOException::class)
-    fun transcribe(wav: File): List<Segment> {
+    fun transcribeBin(bin: File): List<Segment> = transcribe(bin, "application/octet-stream")
+
+    @Throws(IOException::class)
+    fun transcribe(wav: File, mime: String = "audio/wav"): List<Segment> {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", wav.name, wav.asRequestBody("audio/wav".toMediaType()))
+            .addFormDataPart("file", wav.name, wav.asRequestBody(mime.toMediaType()))
             .addFormDataPart("model", model)
             .addFormDataPart("language", "ja")
             .addFormDataPart("response_format", "verbose_json")

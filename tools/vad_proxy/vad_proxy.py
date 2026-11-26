@@ -69,6 +69,39 @@ def pieces_from(audio: np.ndarray) -> list[tuple[float, float]]:
     return [(max(0.0, s - PAD_S), min(total, e + PAD_S)) for s, e in pieces]
 
 
+def decode_opus_bin(data: bytes) -> np.ndarray:
+    """Amuless's raw recordings: [uint32 LE length][Opus packet] repeated, 16 kHz mono, 20 ms frames.
+
+    libopus always decodes at 48 kHz, so the result is resampled to 16 kHz. A truncated tail or a corrupt
+    length ends the audio at the last good packet, as the phone-side decoder does. Returns float32 in [-1, 1].
+    """
+    import av
+    import struct
+
+    dec = av.CodecContext.create("libopus", "r")
+    dec.sample_rate = SR
+    dec.layout = "mono"
+    dec.extradata = b"OpusHead" + bytes([1, 1]) + struct.pack("<H", 0) + struct.pack("<I", SR) + struct.pack("<h", 0) + bytes([0])
+    dec.open()
+    rs = av.AudioResampler(format="s16", layout="mono", rate=SR)
+    out: list[np.ndarray] = []
+    pos = 0
+    while pos + 4 <= len(data):
+        (n,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        if n == 0:
+            continue
+        if n > 4000 or pos + n > len(data):
+            break
+        for frame in dec.decode(av.Packet(data[pos:pos + n])):
+            out.extend(r.to_ndarray().reshape(-1) for r in rs.resample(frame))
+        pos += n
+    out.extend(r.to_ndarray().reshape(-1) for r in rs.resample(None))
+    if not out:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(out).astype(np.float32) / 32768.0
+
+
 def wav_bytes(samples: np.ndarray) -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
@@ -105,6 +138,12 @@ def local_transcribe(audio: np.ndarray, language: str | None) -> list[dict]:
     ]
 
 
+@app.get("/v1/amuless")
+async def amuless_info():
+    """Capability probe for the Amuless app: this server accepts its raw .bin recordings directly."""
+    return {"opus_bin": True, "version": 1}
+
+
 @app.get("/v1/models")
 async def models():
     if BACKEND == "local":
@@ -127,7 +166,11 @@ async def transcriptions(
     _lock = _lock or asyncio.Lock()
     t0 = time.time()
     data = await file.read()
-    audio = decode_audio(io.BytesIO(data), sampling_rate=SR)
+    if (file.filename or "").lower().endswith(".bin"):
+        audio = decode_opus_bin(data)
+        log.info("raw opus .bin %.1f MB -> %.0fs audio", len(data) / 1e6, len(audio) / SR)
+    else:
+        audio = decode_audio(io.BytesIO(data), sampling_rate=SR)
     if BACKEND == "local":
         import asyncio
 

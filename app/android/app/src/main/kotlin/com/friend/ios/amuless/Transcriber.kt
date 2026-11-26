@@ -198,6 +198,9 @@ object Transcriber {
             return
         }
         val whisper = chooseWhisper(context)
+        // The Amuless VAD server decodes the raw .bin itself: no phone-side decode, ~1/12 of the upload.
+        val rawBin = whisper.supportsOpusBin()
+        if (rawBin) Log.i(TAG, "server takes raw .bin recordings; skipping the phone-side decode")
         val memoria = MemoriaClient(AmulessSettings.memoriaUrl(context), AmulessSettings.token(context)!!, AmulessSettings.notebookId(context))
 
         // 1) transcribe every file (cached per file)
@@ -207,7 +210,7 @@ object Transcriber {
             val start = RecordingFiles.startSec(bin)!!
             val cache = RecordingFiles.transcriptCache(bin)
             val segments = try {
-                if (cache.exists()) readCache(cache) else transcribeFile(context, bin, whisper).also { writeCache(cache, it) }
+                if (cache.exists()) readCache(cache) else transcribeFile(context, bin, whisper, rawBin).also { writeCache(cache, it) }
             } catch (e: IOException) {
                 Log.w(TAG, "transcribe failed for ${bin.name}: ${e.message}")
                 val unreachable = e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException
@@ -258,7 +261,12 @@ object Transcriber {
         Log.i(TAG, "done: ${files.size} file(s), $notes note(s)")
     }
 
-    private fun transcribeFile(context: Context, bin: File, whisper: WhisperClient): List<Segment> {
+    private fun transcribeFile(context: Context, bin: File, whisper: WhisperClient, rawBin: Boolean): List<Segment> {
+        if (rawBin) {
+            val segments = whisper.transcribeBin(bin)
+            logFileResult(context, bin, null, segments.size, whisper.lastDropped)
+            return segments
+        }
         val wav = File(context.cacheDir, bin.name + ".wav")
         try {
             val ms = try {
@@ -271,12 +279,17 @@ object Transcriber {
             val segments = whisper.transcribe(wav)
             // Per-file result in the event log, so a recording missing from a note can be traced to the
             // step that lost it (decode / Whisper returned nothing / filter dropped it).
-            val hm = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date((RecordingFiles.startSec(bin) ?: 0L) * 1000))
-            EventLog.add(context, "文字起こし $hm 開始の録音(${ms / 60000}分): 採用 ${segments.size} 件 / 除外 ${whisper.lastDropped} 件")
+            logFileResult(context, bin, ms, segments.size, whisper.lastDropped)
             return segments
         } finally {
             wav.delete()
         }
+    }
+
+    private fun logFileResult(context: Context, bin: File, decodedMs: Long?, kept: Int, dropped: Int) {
+        val hm = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date((RecordingFiles.startSec(bin) ?: 0L) * 1000))
+        val len = if (decodedMs != null) "${decodedMs / 60000}分" else "サーバーでデコード"
+        EventLog.add(context, "文字起こし $hm 開始の録音($len): 採用 $kept 件 / 除外 $dropped 件")
     }
 
     private fun writeCache(file: File, segments: List<Segment>) {

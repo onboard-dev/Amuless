@@ -32,7 +32,7 @@ omi が提供するクラウドサービス(バックエンド、文字起こし
 
 アプリの設定画面で次を入力します。
 
-- 文字起こしサーバー: mlx-audio の OpenAI 互換 API(`http://<MacのTailscale IP>:8000/v1`)
+- 文字起こしサーバー: OpenAI 互換 API(`http://<MacのTailscale IP>:8001/v1`)。8001 は、話し声のない区間の幻覚を防ぐ VAD 中継サーバー([tools/vad_proxy](tools/vad_proxy/README.md))で、後ろの mlx-audio(8000)に中継します。VAD なしで直接つなぐ場合は、8000 を指定します
 - memoria の URL と API トークン(トークンは端末の暗号化領域に保存します)
 
 スマホで Tailscale をオンにしておく必要があります。Mac 側のサーバーは、Tailscale から届くよう `0.0.0.0` などで待ち受けてください。
@@ -48,7 +48,7 @@ flutter build apk --release
 
 ## Tailscale と Android の設定
 
-文字起こしは、自宅の Mac の mlx-audio に、Tailscale 経由でつなぎます。スマホの Tailscale は、画面のスイッチがオンでも、実際には接続が切れていることがあります(特に Xiaomi の HyperOS)。夜の自動実行が失敗しないよう、次の設定をしておいてください。
+文字起こしは、自宅の Mac の Whisper サーバー(VAD 中継 + mlx-audio)に、Tailscale 経由でつなぎます。スマホの Tailscale は、画面のスイッチがオンでも、実際には接続が切れていることがあります(特に Xiaomi の HyperOS)。夜の自動実行が失敗しないよう、次の設定をしておいてください。
 
 - **Tailscale を「常時接続の VPN」にする。** Android の設定 → VPN → Tailscale の歯車 → 「常時接続の VPN」をオン。切れたときに、OS が自動で立て直します。
 - **鍵の有効期限を無効にする。** Tailscale の管理画面で、このスマホの「Disable key expiry」を選ぶ。期限切れでログインが外れるのを防ぎます。

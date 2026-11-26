@@ -136,14 +136,15 @@ class _SettingsPageState extends State<SettingsPage> {
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
-              Text('文字起こしサーバー(mlx-audio)', style: Theme.of(context).textTheme.titleMedium),
+              Text('文字起こしサーバー(Whisper)', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               TextField(
                 controller: _whisperUrl,
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: 'ベース URL',
-                  hintText: 'http://<MacのTailscale IP>:8000/v1',
+                  hintText: 'http://<MacのTailscale IP>:8001/v1',
+                  helperText: '8001 は VAD 中継サーバー(tools/vad_proxy)。直接つなぐなら mlx-audio の 8000',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -153,7 +154,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: '予備の URL(任意)',
-                  hintText: 'http://<MacのローカルIP>:8000/v1',
+                  hintText: 'http://<MacのローカルIP>:8001/v1',
                   helperText: 'メインにつながらないとき、こちらを試します(家の Wi-Fi など)',
                   border: OutlineInputBorder(),
                 ),

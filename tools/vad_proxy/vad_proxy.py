@@ -1,4 +1,11 @@
-"""VAD proxy in front of an OpenAI-compatible Whisper server (e.g. mlx-audio).
+"""OpenAI-compatible Whisper endpoint with VAD, for Amuless.
+
+Two backends (BACKEND env):
+  local     (default) faster-whisper runs inside this process (CPU int8 works fine on an M1: a 15 min
+            recording is ~16 s with the turbo model because VAD leaves only the speech).
+  upstream  forward the speech pieces to another OpenAI-compatible server (e.g. mlx-audio) as before.
+
+Original motivation (upstream mode):
 
 Why: Whisper invents text ("ご視聴ありがとうございました", "ん", digit loops) on stretches with no speech,
 and mlx-audio's endpoint has no VAD, no temperature fallback and fixed 30 s windows, so it can also lose
@@ -7,7 +14,8 @@ faster-whisper) on the upload, sends only the speech to the real server in short
 timestamps back and answers in the same verbose_json shape. Point Amuless at this proxy instead of the
 Whisper server.
 
-    UPSTREAM=http://127.0.0.1:8000/v1 uvicorn vad_proxy:app --host 0.0.0.0 --port 8001
+    uvicorn vad_proxy:app --host 0.0.0.0 --port 8001                       # local faster-whisper
+    BACKEND=upstream UPSTREAM=http://127.0.0.1:8000/v1 uvicorn vad_proxy:app ...  # via mlx-audio
 
 No address, token or user data lives in this file; the upstream comes from the environment.
 """
@@ -24,7 +32,12 @@ from fastapi.responses import JSONResponse, Response
 from faster_whisper.audio import decode_audio
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
+BACKEND = os.environ.get("BACKEND", "local")  # "local" | "upstream"
 UPSTREAM = os.environ.get("UPSTREAM", "http://127.0.0.1:8000/v1").rstrip("/")
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "deepdml/faster-whisper-large-v3-turbo-ct2")
+WHISPER_DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
+WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")
+WHISPER_THREADS = int(os.environ.get("WHISPER_THREADS", "4"))
 SR = 16_000
 MAX_PIECE_S = float(os.environ.get("MAX_PIECE_S", "28"))  # stay inside one 30 s Whisper window
 JOIN_GAP_S = float(os.environ.get("JOIN_GAP_S", "6"))  # speech closer than this goes into the same piece
@@ -66,8 +79,36 @@ def wav_bytes(samples: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+_model = None
+
+
+def local_transcribe(audio: np.ndarray, language: str | None) -> list[dict]:
+    """faster-whisper with its own Silero VAD, temperature fallback and no carry-over between windows."""
+    global _model
+    from faster_whisper import WhisperModel
+
+    if _model is None:
+        t = time.time()
+        _model = WhisperModel(WHISPER_MODEL, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE, cpu_threads=WHISPER_THREADS)
+        log.info("loaded %s (%s/%s) in %.0fs", WHISPER_MODEL, WHISPER_DEVICE, WHISPER_COMPUTE, time.time() - t)
+    segs, _info = _model.transcribe(
+        audio, language=language or None, condition_on_previous_text=False, vad_filter=True,
+        vad_parameters=dict(threshold=VAD.threshold, min_silence_duration_ms=VAD.min_silence_duration_ms),
+    )
+    return [
+        {
+            "id": i, "start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(),
+            "avg_logprob": round(s.avg_logprob, 3), "no_speech_prob": round(s.no_speech_prob, 3),
+            "compression_ratio": round(s.compression_ratio, 3), "temperature": s.temperature,
+        }
+        for i, s in enumerate(segs)
+    ]
+
+
 @app.get("/v1/models")
 async def models():
+    if BACKEND == "local":
+        return {"object": "list", "data": [{"id": WHISPER_MODEL, "object": "model", "owned_by": "local"}]}
     async with httpx.AsyncClient(timeout=10) as c:
         r = await c.get(f"{UPSTREAM}/models")
     return Response(r.content, status_code=r.status_code, media_type="application/json")
@@ -87,6 +128,17 @@ async def transcriptions(
     t0 = time.time()
     data = await file.read()
     audio = decode_audio(io.BytesIO(data), sampling_rate=SR)
+    if BACKEND == "local":
+        import asyncio
+
+        async with _lock:
+            segments = await asyncio.to_thread(local_transcribe, audio, language)
+        text = "".join(s["text"] for s in segments)
+        log.info("done in %.0fs: %d segments (local %s)", time.time() - t0, len(segments), WHISPER_MODEL)
+        if response_format == "text":
+            return Response(text, media_type="text/plain")
+        return {"text": text, "segments": segments, "language": language or "ja"}
+
     pieces = pieces_from(audio)
     speech_s = sum(e - s for s, e in pieces)
     log.info("upload %.0fs audio -> %d pieces, %.0fs speech", len(audio) / SR, len(pieces), speech_s)

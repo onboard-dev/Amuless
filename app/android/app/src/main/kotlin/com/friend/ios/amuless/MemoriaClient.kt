@@ -102,16 +102,20 @@ class MemoriaClient(baseUrl: String, private val token: String, private val note
     }
 
     /**
-     * Creates the note, or replaces its body when a note with the same title already exists in the
-     * section (the server has no duplicate detection). [createdAtIso] sets the creation date.
+     * Creates the note, or appends to its body when a note with the same title already exists in the
+     * section (the server has no duplicate detection); with [replace] the existing body is replaced
+     * instead. [createdAtIso] sets the creation date.
      */
-    fun upsertNote(title: String, html: String, createdAtIso: String) {
+    fun upsertNote(title: String, html: String, createdAtIso: String, replace: Boolean = false) {
         val nodes = tree()
         val section = sectionId(nodes)
         val safeTitle = title.take(200)
         val existing = nodes.firstOrNull { it.kind == "note" && it.parentId == section && it.title == safeTitle }
         if (existing != null) {
-            patch(existing.id, existing.revision, JSONObject().put("html", html))
+            // Same-day note already there (e.g. a drain split in two by a BLE drop): append, never replace.
+            // [replace] is for redoing a whole day with a better setup: the old text is dropped.
+            val before = if (replace) "" else noteHtml(existing.id)
+            patch(existing.id, existing.revision, JSONObject().put("html", before + html))
             return
         }
         val create = JSONObject().put("kind", "note").put("title", safeTitle).put("parentId", section).put("html", html)

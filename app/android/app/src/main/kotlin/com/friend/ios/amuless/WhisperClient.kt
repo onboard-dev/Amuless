@@ -45,9 +45,15 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
         http.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("whisper HTTP ${resp.code}: ${text.take(200)}")
-            return parse(text)
+            val (segments, dropped) = parseWithStats(text)
+            lastDropped = dropped
+            return segments
         }
     }
+
+    /** Segments the server returned but the filter dropped, for the last [transcribe] call. */
+    @Volatile var lastDropped = 0
+        private set
 
     companion object {
         private val REPEAT = Regex("(.{1,30}?)\\1{3,}")
@@ -71,26 +77,30 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
             return false
         }
 
-        fun parse(json: String): List<Segment> {
+        fun parse(json: String): List<Segment> = parseWithStats(json).first
+
+        /** Segments kept, and how many of the server's segments were dropped (empty, hallucination, loop). */
+        fun parseWithStats(json: String): Pair<List<Segment>, Int> {
             val root = JSONObject(json)
             val segs = root.optJSONArray("segments")
             val out = ArrayList<Segment>()
             if (segs != null) {
+                var dropped = 0
                 for (i in 0 until segs.length()) {
                     val s = segs.getJSONObject(i)
                     val t = collapseRepeats(s.optString("text").trim())
-                    if (t.isEmpty() || isHallucination(t, s)) continue
+                    if (t.isEmpty() || isHallucination(t, s)) { dropped++; continue }
                     // identical text twice in a row is a decoder loop, keep the first
-                    if (out.isNotEmpty() && out.last().text == t) continue
+                    if (out.isNotEmpty() && out.last().text == t) { dropped++; continue }
                     out.add(Segment(s.optDouble("start", 0.0), s.optDouble("end", 0.0), t))
                 }
-                return out
+                return out to dropped
             }
             if (out.isEmpty()) {
                 val t = root.optString("text").trim()
                 if (t.isNotEmpty()) out.add(Segment(0.0, root.optDouble("duration", 0.0), t))
             }
-            return out
+            return out to 0
         }
     }
 }

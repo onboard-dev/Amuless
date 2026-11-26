@@ -157,6 +157,38 @@ class MainActivity : FlutterActivity() {
                     if (call.argument<String>("op") == "clear") com.friend.ios.amuless.EventLog.clear(ctx)
                     result.success(com.friend.ios.amuless.EventLog.lines(ctx))
                 }
+                "doneFiles" -> {
+                    val dir = Transcriber.audioDir(applicationContext)
+                    result.success(
+                        if (dir == null) emptyList<Map<String, Any?>>()
+                        else com.friend.ios.amuless.RecordingFiles.done(dir).map {
+                            mapOf("name" to it.name, "startSec" to com.friend.ios.amuless.RecordingFiles.doneStartSec(it), "size" to it.length())
+                        },
+                    )
+                }
+                "exportWav" -> {
+                    val ctx = applicationContext
+                    val dir = Transcriber.audioDir(ctx)
+                    val names = call.argument<List<String>>("names").orEmpty()
+                    val main = Handler(Looper.getMainLooper())
+                    Thread {
+                        val paths = if (dir == null) emptyList() else com.friend.ios.amuless.RecordingFiles.exportWav(ctx, dir, names)
+                        main.post { result.success(paths) }
+                    }.start()
+                }
+                "requeueDone" -> {
+                    val dir = Transcriber.audioDir(applicationContext)
+                    val names = call.argument<List<String>>("names").orEmpty()
+                    // A run in progress (or files already waiting) would pick up the replace flag meant for this batch.
+                    val busy = Transcriber.state(applicationContext).let { it.running || it.pending > 0 }
+                    val n = if (dir == null) 0 else if (busy) -1 else com.friend.ios.amuless.RecordingFiles.requeue(dir, names)
+                    if (n > 0) {
+                        applicationContext.getSharedPreferences("amuless_transcribe", MODE_PRIVATE).edit()
+                            .putBoolean(Transcriber.REPLACE_NEXT, call.argument<Boolean>("replace") == true).apply()
+                        Transcriber.kick(applicationContext, manual = true)
+                    }
+                    result.success(n)
+                }
                 "transcribeNow" -> {
                     Transcriber.kick(applicationContext, manual = true)
                     result.success(null)

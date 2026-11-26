@@ -26,6 +26,53 @@ object RecordingFiles {
         (dir.listFiles() ?: emptyArray()).filter { startSec(it) != null && it.length() > 0 }.sortedBy { startSec(it) }
 
     fun transcriptCache(bin: File) = File(bin.parentFile, bin.name + ".json")
+
+    /** Start time of a processed `<name>.bin.done` file, or null if [file] is not one. */
+    fun doneStartSec(file: File): Long? =
+        if (file.name.endsWith(DONE_SUFFIX)) pattern.matchEntire(file.name.removeSuffix(DONE_SUFFIX))?.groupValues?.get(1)?.toLongOrNull() else null
+
+    /** Already-transcribed recordings still kept on the phone, newest first. */
+    fun done(dir: File): List<File> =
+        (dir.listFiles() ?: emptyArray()).filter { doneStartSec(it) != null }.sortedByDescending { doneStartSec(it) }
+
+    /**
+     * Decodes the named `.bin.done` files to 16 kHz mono WAVs in the app's external files folder
+     * (`Android/data/<package>/files/wav`, readable with `adb pull`), for trying other Whisper setups on
+     * the same audio. Returns the written file paths.
+     */
+    fun exportWav(context: Context, dir: File, names: List<String>): List<String> {
+        val outDir = File(context.getExternalFilesDir(null) ?: return emptyList(), "wav").apply { mkdirs() }
+        val fmt = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+        val out = ArrayList<String>()
+        for (name in names) {
+            val f = File(dir, name)
+            if (f.parentFile != dir) continue
+            val start = doneStartSec(f) ?: continue
+            if (!f.exists()) continue
+            val wav = File(outDir, "${fmt.format(java.util.Date(start * 1000))}.wav")
+            try {
+                OpusBinDecoder.decodeToWav(f, wav)
+                out.add(wav.absolutePath)
+            } catch (e: Exception) {
+                android.util.Log.w("Amuless.Export", "export failed for $name: ${e.message}")
+            }
+        }
+        return out
+    }
+
+    /** Turns the named `.bin.done` files back into `.bin` so the next run transcribes them again. Returns how many. */
+    fun requeue(dir: File, names: List<String>): Int {
+        var n = 0
+        for (name in names) {
+            val f = File(dir, name)
+            // Only plain file names from the done list; anything else is ignored.
+            if (f.parentFile != dir || doneStartSec(f) == null || !f.exists()) continue
+            val bin = File(dir, name.removeSuffix(DONE_SUFFIX))
+            transcriptCache(bin).delete() // never reuse an old (possibly poor) transcript
+            if (!bin.exists() && f.renameTo(bin)) n++
+        }
+        return n
+    }
 }
 
 /**
@@ -38,6 +85,8 @@ object Transcriber {
     private const val TAG = "Amuless.Transcribe"
     private const val PREFS = "amuless_transcribe"
     private const val RETRY_MS = 2 * 60_000L
+    /** Set when the user re-queued recordings in "replace" mode; consumed by the next successful note write. */
+    const val REPLACE_NEXT = "replace_next"
     private const val KEEP_DONE_DAYS = 7L
     private const val WAKELOCK_MS = 90 * 60_000L
 
@@ -151,7 +200,8 @@ object Transcriber {
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
             val createdAt = ZonedDateTime.ofInstant(Instant.ofEpochSecond(first), zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
             try {
-                memoria.upsertNote(title, NoteHtml.build(withText, zone), createdAt)
+                memoria.upsertNote(title, NoteHtml.build(withText, zone), createdAt, replace = prefs(context).getBoolean(REPLACE_NEXT, false))
+                prefs(context).edit().putBoolean(REPLACE_NEXT, false).apply()
             } catch (e: MemoriaException) {
                 Log.w(TAG, "memoria failed: ${e.message}")
                 record(context, "memoria_failed", e.message.orEmpty(), retryable = e.retryable)
@@ -178,7 +228,12 @@ object Transcriber {
             }
             Log.i(TAG, "decoded ${bin.name}: ${ms / 1000}s")
             if (ms < 1000) return emptyList() // nothing worth sending
-            return whisper.transcribe(wav)
+            val segments = whisper.transcribe(wav)
+            // Per-file result in the event log, so a recording missing from a note can be traced to the
+            // step that lost it (decode / Whisper returned nothing / filter dropped it).
+            val hm = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date((RecordingFiles.startSec(bin) ?: 0L) * 1000))
+            EventLog.add(context, "文字起こし $hm 開始の録音(${ms / 60000}分): 採用 ${segments.size} 件 / 除外 ${whisper.lastDropped} 件")
+            return segments
         } finally {
             wav.delete()
         }

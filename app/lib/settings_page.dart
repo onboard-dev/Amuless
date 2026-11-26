@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'button_test_page.dart';
+import 'done_files_page.dart';
 import 'event_log_page.dart';
 import 'drain/drain_schedule.dart';
 
@@ -236,6 +237,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               const SizedBox(height: 12),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.audio_file_outlined),
+                  title: const Text('処理済みの録音'),
+                  subtitle: const Text('文字起こし済みでスマホに残っている録音(7 日間)。やり直しもできます'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DoneFilesPage())),
+                ),
+              ),
+              const SizedBox(height: 8),
               Card(
                 margin: EdgeInsets.zero,
                 child: ListTile(

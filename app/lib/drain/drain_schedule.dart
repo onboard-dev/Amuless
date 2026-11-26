@@ -79,6 +79,23 @@ class DrainStatus {
   }
 }
 
+/// A recording that was already transcribed and is still kept on the phone.
+class DoneRecording {
+  const DoneRecording({required this.name, required this.start, required this.size});
+  final String name;
+  final DateTime start;
+  final int size;
+
+  factory DoneRecording.fromMap(Map<Object?, Object?> m) => DoneRecording(
+        name: m['name'] as String,
+        start: DateTime.fromMillisecondsSinceEpoch(((m['startSec'] as num?)?.toInt() ?? 0) * 1000),
+        size: (m['size'] as num?)?.toInt() ?? 0,
+      );
+
+  /// Rough length: the pendant's Opus stream is about 2.3 KB per second.
+  Duration get approxLength => Duration(seconds: (size / 2290).round());
+}
+
 /// Dart side of the native drain schedule (channel `com.amuless/drain`).
 class DrainSchedule {
   DrainSchedule._();
@@ -156,6 +173,22 @@ class DrainSchedule {
   /// Persistent event log (service start/stop, BLE, memory, why the last process ended). op: 'clear' or null.
   static Future<List<String>> events([String? op]) async =>
       ((await _channel.invokeListMethod<Object?>('events', {'op': op})) ?? const []).cast<String>();
+
+  /// Recordings already transcribed but still kept on the phone (`.bin.done`), newest first.
+  static Future<List<DoneRecording>> doneFiles() async =>
+      ((await _channel.invokeListMethod<Object?>('doneFiles')) ?? const [])
+          .map((e) => DoneRecording.fromMap(e as Map<Object?, Object?>))
+          .toList();
+
+  /// Decodes the named done recordings to WAV files in the app's external files folder; returns their paths.
+  static Future<List<String>> exportWav(List<String> names) async =>
+      ((await _channel.invokeListMethod<String>('exportWav', {'names': names})) ?? const <String>[]);
+
+  /// Puts the named done recordings back in the queue and starts a transcription run. Returns how many,
+  /// or -1 when a run is in progress / files are already waiting. With [replace] the day's note body is
+  /// replaced instead of appended to.
+  static Future<int> requeueDone(List<String> names, {bool replace = false}) async =>
+      (await _channel.invokeMethod<int>('requeueDone', {'names': names, 'replace': replace})) ?? 0;
 
   static Future<List<String>> testConnections() async =>
       ((await _channel.invokeListMethod<String>('testConnections')) ?? const <String>[]);

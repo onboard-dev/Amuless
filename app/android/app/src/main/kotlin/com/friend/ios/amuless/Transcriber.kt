@@ -94,6 +94,7 @@ object Transcriber {
 
     private val running = AtomicBoolean(false)
     @Volatile private var cancelRequested = false
+    @Volatile private var activeWhisper: WhisperClient? = null
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "amuless-transcribe").apply { isDaemon = true } }
 
     data class State(val running: Boolean, val result: String, val error: String, val at: Long, val pending: Int)
@@ -149,6 +150,7 @@ object Transcriber {
         val dir = audioDir(context.applicationContext) ?: return 0
         if (running.get()) {
             cancelRequested = true
+            activeWhisper?.cancelInFlight() // don't wait minutes for the file being transcribed
             return RecordingFiles.pending(dir).size
         }
         return markPendingDone(context.applicationContext, dir)
@@ -183,6 +185,7 @@ object Transcriber {
             } finally {
                 if (lock.isHeld) lock.release()
                 cancelRequested = false
+                activeWhisper = null
                 running.set(false)
             }
         }
@@ -198,6 +201,7 @@ object Transcriber {
             return
         }
         val whisper = chooseWhisper(context)
+        activeWhisper = whisper
         // The Amuless VAD server decodes the raw .bin itself: no phone-side decode, ~1/12 of the upload.
         val rawBin = whisper.supportsOpusBin()
         if (rawBin) Log.i(TAG, "server takes raw .bin recordings; skipping the phone-side decode")
@@ -212,6 +216,7 @@ object Transcriber {
             val segments = try {
                 if (cache.exists()) readCache(cache) else transcribeFile(context, bin, whisper, rawBin).also { writeCache(cache, it) }
             } catch (e: IOException) {
+                if (cancelRequested) { markPendingDone(context, dir); return } // aborted on purpose, not a failure
                 Log.w(TAG, "transcribe failed for ${bin.name}: ${e.message}")
                 val unreachable = e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException
                 val detail = e.message ?: e.javaClass.simpleName

@@ -59,13 +59,27 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
             .addFormDataPart("response_format", "verbose_json")
             .build()
         val req = Request.Builder().url("$baseUrl/audio/transcriptions").post(body).build()
-        http.newCall(req).execute().use { resp ->
+        val call = http.newCall(req)
+        inFlight = call
+        val response = try {
+            call.execute()
+        } finally {
+            inFlight = null
+        }
+        response.use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw IOException("whisper HTTP ${resp.code}: ${text.take(200)}")
             val (segments, dropped) = parseWithStats(text)
             lastDropped = dropped
             return segments
         }
+    }
+
+    @Volatile private var inFlight: okhttp3.Call? = null
+
+    /** Aborts the request being waited on (the user cancelled); [transcribe] then throws an IOException. */
+    fun cancelInFlight() {
+        inFlight?.cancel()
     }
 
     /** Segments the server returned but the filter dropped, for the last [transcribe] call. */

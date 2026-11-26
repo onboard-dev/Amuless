@@ -136,6 +136,14 @@ class _SettingsPageState extends State<SettingsPage> {
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
+              Row(children: [
+                FilledButton(onPressed: _save, child: const Text('保存')),
+                const SizedBox(width: 12),
+                OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'テスト中…' : '保存して接続テスト')),
+              ]),
+              const SizedBox(height: 12),
+              for (final r in _results) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),
+              const SizedBox(height: 24),
               Text('文字起こしサーバー(Whisper)', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               TextField(
@@ -259,14 +267,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EventLogPage())),
                 ),
               ),
-              const SizedBox(height: 24),
-              Row(children: [
-                FilledButton(onPressed: _save, child: const Text('保存')),
-                const SizedBox(width: 12),
-                OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'テスト中…' : '保存して接続テスト')),
-              ]),
-              const SizedBox(height: 12),
-              for (final r in _results) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(r)),
               const SizedBox(height: 24),
               const Text(
                 'スマホで Tailscale をオンにしておいてください。トークンはこの端末の暗号化領域にだけ保存され、画面やログには出ません。',

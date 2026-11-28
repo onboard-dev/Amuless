@@ -131,7 +131,7 @@ class _HomePageState extends State<HomePage> {
       if (mounted) {
         setState(() {
           drain = st;
-          final n = st.pagesStored;
+          final n = _unfetched(st);
           if (n != null) {
             _pagesCheckedAt = DateTime.now();
             if (n != _lastPages) _pagesChangedAt = DateTime.now();
@@ -167,6 +167,15 @@ class _HomePageState extends State<HomePage> {
 
   void _refresh() {
     if (mounted) setState(() {});
+  }
+
+  /// Pages still on the pendant: flash used (capacity minus free), which the periodic report keeps
+  /// current. The page range in the report is a running page number (it exceeds the capacity), and the
+  /// count read at drain start goes stale, so that one is only the fallback.
+  int? _unfetched(DrainStatus st) {
+    final t = st.totalPages, f = st.freePages;
+    if (t != null && f != null && t > 0 && f >= 0 && f <= t) return t - f;
+    return st.pagesStored;
   }
 
   // ── formatting ──
@@ -282,9 +291,9 @@ class _HomePageState extends State<HomePage> {
         const SizedBox(width: 12),
         // Expanded takes all the room left of the button. (Flexible + Spacer split it 50/50, which wrapped the text.)
         Expanded(
-          child: (d != null && !d.draining && d.pagesStored != null)
+          child: (d != null && !d.draining && _unfetched(d) != null)
               ? Text(
-                  '未取得 ${_n(d.pagesStored!)} ページ',
+                  '未取得 ${_n(_unfetched(d)!)} ページ',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13, color: _inkSoft),
@@ -334,7 +343,7 @@ class _HomePageState extends State<HomePage> {
     if (d == null) return const SizedBox.shrink();
     final last = d.lastDoneAt;
     final lastText = last == null ? 'まだ取り込んでいません' : '前回 ${last.month}/${last.day} ${_hm5(last)}';
-    final added = (!d.draining && d.pagesStored != null && _pagesChangedAt != null)
+    final added = (!d.draining && _unfetched(d) != null && _pagesChangedAt != null)
         ? '最終追加 ${_hm(_pagesChangedAt!)}(確認 ${_hm5(_pagesCheckedAt!)})'
         : null;
     return _card(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

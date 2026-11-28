@@ -20,3 +20,4 @@ key.properties
 *.aab
 *.log
 .DS_Store
+tools/vad_proxy/hotwords.txt

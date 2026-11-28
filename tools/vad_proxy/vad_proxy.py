@@ -163,9 +163,34 @@ def wav_bytes(samples: np.ndarray) -> bytes:
 
 
 _model = None
+HOTWORDS_FILE = os.environ.get("HOTWORDS_FILE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hotwords.txt"))
+_hot = {"mtime": None, "text": None}
 
 
-def local_transcribe(audio: np.ndarray, language: str | None) -> list[dict]:
+def current_hotwords() -> str | None:
+    """Hotwords for faster-whisper (local backend only), reloaded when the file's mtime changes.
+
+    One word per line, lines starting with # are comments. Missing or empty file -> None (no bias).
+    """
+    try:
+        mtime = os.stat(HOTWORDS_FILE).st_mtime
+    except OSError:
+        if _hot["mtime"] is not None:
+            _hot.update(mtime=None, text=None)
+            log.info("hotwords: 0 words (file gone)")
+        return None
+    if mtime != _hot["mtime"]:
+        try:
+            with open(HOTWORDS_FILE, encoding="utf-8") as f:
+                words = [w.strip() for w in f if w.strip() and not w.lstrip().startswith("#")]
+        except (OSError, UnicodeDecodeError):
+            words = []
+        _hot.update(mtime=mtime, text=", ".join(words) or None)
+        log.info("hotwords: %d words", len(words))
+    return _hot["text"]
+
+
+def local_transcribe(audio: np.ndarray, language: str | None, hotwords: str | None = None) -> list[dict]:
     """faster-whisper with its own Silero VAD, temperature fallback and no carry-over between windows."""
     global _model
     from faster_whisper import WhisperModel
@@ -177,6 +202,7 @@ def local_transcribe(audio: np.ndarray, language: str | None) -> list[dict]:
     segs, _info = _model.transcribe(
         audio, language=language or None, condition_on_previous_text=False, vad_filter=True,
         vad_parameters=dict(threshold=VAD.threshold, min_silence_duration_ms=VAD.min_silence_duration_ms),
+        hotwords=hotwords,
     )
     return [
         {
@@ -225,7 +251,7 @@ async def transcriptions(
         import asyncio
 
         async with _lock:
-            segments = await asyncio.to_thread(local_transcribe, audio, language)
+            segments = await asyncio.to_thread(local_transcribe, audio, language, current_hotwords())
         text = "".join(s["text"] for s in segments)
         log.info("done in %.0fs: %d segments (local %s)", time.time() - t0, len(segments), WHISPER_MODEL)
         if response_format == "text":

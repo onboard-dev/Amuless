@@ -378,17 +378,23 @@ class LimitlessFlashDrainEngine(
     /** Capacity only (never the page count): the periodic update may not carry the page range. */
     private fun publishCapacity(state: LimitlessProtocol.StorageState) {
         if (state.totalCapturePages <= 0 || state.freeCapturePages < 0 || state.freeCapturePages > state.totalCapturePages) return
+        val hasRange = state.newestFlashPage > 0 && state.newestFlashPage >= state.oldestFlashPage
         try {
-            prefs().edit()
+            val e = prefs().edit()
                 .putLong("flutter.pendantTotalPages", state.totalCapturePages.toLong())
                 .putLong("flutter.pendantFreePages", state.freeCapturePages.toLong())
-                .apply()
+            // "未取得" was only refreshed when a drain started, so it went stale between drains.
+            if (hasRange) e.putLong("flutter.pendantPagesStored", (state.newestFlashPage - state.oldestFlashPage + 1).toLong())
+            e.apply()
         } catch (_: Exception) {
         }
-        val sig = "${state.freeCapturePages}/${state.totalCapturePages}"
+        val sig = "${state.freeCapturePages}/${state.totalCapturePages}/${state.oldestFlashPage}/${state.newestFlashPage}"
         if (sig != lastCapacityLogged) {
             lastCapacityLogged = sig
-            com.friend.ios.amuless.EventLog.add(context, "ペンダントの空きページ ${state.freeCapturePages} / 総ページ ${state.totalCapturePages}(定期報告)")
+            com.friend.ios.amuless.EventLog.add(
+                context,
+                "ペンダント(定期報告): 空き ${state.freeCapturePages} / 総数 ${state.totalCapturePages} / ページ範囲 ${state.oldestFlashPage}〜${state.newestFlashPage}",
+            )
         }
     }
 

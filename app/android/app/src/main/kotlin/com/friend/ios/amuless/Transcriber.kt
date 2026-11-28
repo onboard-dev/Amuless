@@ -232,6 +232,24 @@ object Transcriber {
 
         if (cancelRequested) { markPendingDone(context, dir); return }
 
+        // 1b) fix known mishearings from the "置換ワードリスト" note. A missing note or a Memoria hiccup
+        //     must not stop the transcript from being saved, so any failure here just skips the step.
+        val rules = try {
+            memoria.noteTextByTitle(ReplacementList.TITLE)?.let { ReplacementList.parse(it) }.orEmpty()
+        } catch (e: MemoriaException) {
+            EventLog.add(context, "置換ワードリストを読めませんでした: ${e.message}")
+            emptyList()
+        }
+        if (rules.isNotEmpty()) {
+            var total = 0
+            for (i in all.indices) {
+                val (segs, n) = ReplacementList.apply(rules, all[i].second)
+                all[i] = all[i].first to segs
+                total += n
+            }
+            EventLog.add(context, "置換ワードリスト ${rules.size} 件を適用: $total 箇所を置き換えました")
+        }
+
         // 2) one note per recording day (a day runs 04:00-04:00, so the small hours belong to the evening before).
         //    Each day's files are filed as done as soon as its note is written, so a failure on a later day
         //    never makes a retry write an earlier day twice.

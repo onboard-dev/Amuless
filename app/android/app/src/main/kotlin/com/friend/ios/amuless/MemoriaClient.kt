@@ -82,6 +82,14 @@ class MemoriaClient(baseUrl: String, private val token: String, private val note
             .take(limit)
     }
 
+    /** Plain text of the note called [title] in the transcript section, or null when there is none. */
+    fun noteTextByTitle(title: String): String? {
+        val nodes = tree()
+        val section = sectionId(nodes)
+        val note = nodes.firstOrNull { it.kind == "note" && it.parentId == section && it.title == title } ?: return null
+        return htmlToText(noteHtml(note.id))
+    }
+
     /** The note body as stored (HTML). */
     fun noteHtml(id: String): String {
         val (code, body) = call(Request.Builder().url("$base/api/notes/$id").get())
@@ -144,6 +152,11 @@ class MemoriaClient(baseUrl: String, private val token: String, private val note
         }
         throw MemoriaException("memoria: 更新が競合し続けました(409)", true)
     }
+
+    private fun htmlToText(html: String): String = html
+        .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>"), "\n")
+        .replace(Regex("<[^>]*>"), "")
+        .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 
     private fun refetchRevision(id: String): String {
         val (code, body) = call(Request.Builder().url("$base/api/notes/$id").get())

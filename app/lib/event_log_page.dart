@@ -32,13 +32,13 @@ class _EventLogPageState extends State<EventLogPage> {
         IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: '更新'),
         IconButton(onPressed: () => _load('clear'), icon: const Icon(Icons.delete_sweep_outlined), tooltip: '消去'),
       ]),
-      body: _lines.isEmpty
+      body: SafeArea(top: false, child: _lines.isEmpty
           ? const Center(child: Text('記録なし'))
           : ListView(
               reverse: true,
               padding: const EdgeInsets.all(12),
               children: [for (final l in _lines.reversed) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: SelectableText(l, style: const TextStyle(fontSize: 12.5)))],
-            ),
+            )),
     );
   }
 }

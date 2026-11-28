@@ -124,7 +124,7 @@ class _DoneFilesPageState extends State<DoneFilesPage> {
                 label: Text('${_selected.length} 件を文字起こしし直す'),
               ),
             ]),
-      body: files == null
+      body: SafeArea(top: false, child: files == null
           ? const Center(child: CircularProgressIndicator())
           : files.isEmpty
               ? const Center(child: Text('処理済みの録音はありません'))
@@ -164,7 +164,7 @@ class _DoneFilesPageState extends State<DoneFilesPage> {
                       ),
                     ],
                   ],
-                ),
+                )),
     );
   }
 }

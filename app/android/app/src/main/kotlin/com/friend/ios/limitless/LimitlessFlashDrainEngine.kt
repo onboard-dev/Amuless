@@ -378,13 +378,10 @@ class LimitlessFlashDrainEngine(
     /** Capacity only (never the page count): the periodic update may not carry the page range. */
     private fun publishCapacity(state: LimitlessProtocol.StorageState) {
         if (state.totalCapturePages <= 0 || state.freeCapturePages < 0 || state.freeCapturePages > state.totalCapturePages) return
-        val hasRange = state.newestFlashPage > 0 && state.newestFlashPage >= state.oldestFlashPage
         try {
             val e = prefs().edit()
                 .putLong("flutter.pendantTotalPages", state.totalCapturePages.toLong())
                 .putLong("flutter.pendantFreePages", state.freeCapturePages.toLong())
-            // "未取得" was only refreshed when a drain started, so it went stale between drains.
-            if (hasRange) e.putLong("flutter.pendantPagesStored", (state.newestFlashPage - state.oldestFlashPage + 1).toLong())
             e.apply()
         } catch (_: Exception) {
         }

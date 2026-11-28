@@ -32,7 +32,7 @@ class _PendingFilesPageState extends State<PendingFilesPage> {
       appBar: AppBar(title: Text('取り込み済みの録音${files == null ? '' : ' (${files.length})'}'), actions: [
         IconButton(icon: const Icon(Icons.refresh), tooltip: '再読み込み', onPressed: _load),
       ]),
-      body: files == null
+      body: SafeArea(top: false, child: files == null
           ? const Center(child: CircularProgressIndicator())
           : files.isEmpty
               ? const Center(child: Text('文字起こしを待っている録音はありません'))
@@ -43,7 +43,7 @@ class _PendingFilesPageState extends State<PendingFilesPage> {
                       title: Text(f.path.split(Platform.pathSeparator).last),
                       subtitle: Text('${(f.statSync().size / 1024).round()} KB'),
                     ),
-                ]),
+                ])),
     );
   }
 }

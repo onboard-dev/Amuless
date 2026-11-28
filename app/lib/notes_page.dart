@@ -49,7 +49,7 @@ class _NotesPageState extends State<NotesPage> {
         title: const Text('保存したノート'),
         actions: [IconButton(onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh), tooltip: '更新')],
       ),
-      body: _loading
+      body: SafeArea(top: false, child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center)))
@@ -63,7 +63,7 @@ class _NotesPageState extends State<NotesPage> {
                           subtitle: Text(_when(n.createdAt)),
                           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoteViewPage(note: n))),
                         ),
-                    ]),
+                    ])),
     );
   }
 }
@@ -115,14 +115,14 @@ class _NoteViewPageState extends State<NoteViewPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.note.title, overflow: TextOverflow.ellipsis)),
-      body: _error != null
+      body: SafeArea(top: false, child: _error != null
           ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
           : _text == null
               ? const Center(child: CircularProgressIndicator())
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: SelectableText(_text!, style: const TextStyle(height: 1.6)),
-                ),
+                )),
     );
   }
 }

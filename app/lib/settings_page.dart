@@ -194,7 +194,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('設定')),
-      body: !_loaded
+      body: SafeArea(top: false, child: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
               Row(children: [
@@ -381,7 +381,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 'スマホで Tailscale をオンにしておいてください。トークンはこの端末の暗号化領域にだけ保存され、画面やログには出ません。',
                 style: TextStyle(fontSize: 12),
               ),
-            ]),
+            ])),
     );
   }
 }

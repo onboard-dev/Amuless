@@ -280,11 +280,17 @@ class _HomePageState extends State<HomePage> {
       Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         Text('Pendant', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: _ink)),
         const SizedBox(width: 12),
-        if (d != null && !d.draining && d.pagesStored != null)
-          Flexible(
-            child: Text('未取得 ${_n(d.pagesStored!)} ページ', style: const TextStyle(fontSize: 13, color: _inkSoft)),
-          ),
-        const Spacer(),
+        // Expanded takes all the room left of the button. (Flexible + Spacer split it 50/50, which wrapped the text.)
+        Expanded(
+          child: (d != null && !d.draining && d.pagesStored != null)
+              ? Text(
+                  '未取得 ${_n(d.pagesStored!)} ページ',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, color: _inkSoft),
+                )
+              : const SizedBox.shrink(),
+        ),
         _smallButton('解除', ble.forget),
       ]),
       const SizedBox(height: 8),
@@ -404,11 +410,12 @@ class _HomePageState extends State<HomePage> {
     return _card(Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
       Text('文字起こし → memoria',
           style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800, color: _ink)),
-      if (d.transcribing) ...[
-        const SizedBox(width: 8),
-        const Flexible(child: Text('実行中…', style: TextStyle(fontSize: 12, color: _inkSoft))),
-      ],
-      const Spacer(),
+      const SizedBox(width: 8),
+      Expanded(
+        child: d.transcribing
+            ? const Text('実行中…', maxLines: 1, style: TextStyle(fontSize: 12, color: _inkSoft))
+            : const SizedBox.shrink(),
+      ),
       _smallButton(
         '今すぐ',
         d.transcribing

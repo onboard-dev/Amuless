@@ -22,6 +22,7 @@ No address, token or user data lives in this file; the upstream comes from the e
 import io
 import logging
 import os
+import re
 import time
 import wave
 
@@ -53,6 +54,55 @@ VAD = VadOptions(
 log = logging.getLogger("vad_proxy")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 app = FastAPI(title="Amuless VAD proxy")
+
+
+class RecvTimingMiddleware:
+    """Logs how long the request body took to arrive, for POST /v1/audio/transcriptions.
+
+    Starlette finishes reading the multipart body before the route handler runs, so a timer inside the
+    handler cannot see the network time. This pure-ASGI middleware wraps `receive` instead: the clock
+    starts at the first body chunk and stops at the last one (`more_body` false). One line per request:
+
+        recv: 1.6 MB in 12.3s (0.13 MB/s) file=<filename>
+
+    The filename comes from the first chunk's multipart headers (the app sends the file part first);
+    `-` when it is not there. Messages pass through untouched.
+    """
+
+    PATH = "/v1/audio/transcriptions"
+    _FILENAME = re.compile(rb'filename="([^"\r\n]*)"')
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") != self.PATH:
+            return await self.app(scope, receive, send)
+
+        state = {"start": None, "bytes": 0, "name": None, "logged": False}
+
+        async def timed_receive():
+            message = await receive()
+            if message["type"] == "http.request" and not state["logged"]:
+                body = message.get("body", b"")
+                now = time.monotonic()
+                if state["start"] is None:
+                    state["start"] = now
+                    m = self._FILENAME.search(body[:8192])
+                    state["name"] = m.group(1).decode("utf-8", "replace") if m else None
+                state["bytes"] += len(body)
+                if not message.get("more_body", False):
+                    state["logged"] = True
+                    secs = now - state["start"]
+                    mb = state["bytes"] / 1e6
+                    rate = mb / max(secs, 0.1)  # tiny bodies arrive in one chunk (0.0s): do not print absurd rates
+                    log.info("recv: %.1f MB in %.1fs (%.2f MB/s) file=%s", mb, secs, rate, state["name"] or "-")
+            return message
+
+        return await self.app(scope, timed_receive, send)
+
+
+app.add_middleware(RecvTimingMiddleware)
 _lock = None  # one transcription at a time: the upstream is a single GPU
 
 

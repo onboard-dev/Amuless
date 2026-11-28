@@ -484,6 +484,13 @@ object LimitlessProtocol {
         return null
     }
 
+    /**
+     * Storage figures from the pendant's periodic storage update (a message that starts with 0x2a), so the
+     * flash capacity is known without waiting for a drain's status request. Null when it carries none.
+     */
+    fun parseStorageUpdate(message: ByteArray): StorageState? =
+        if (isStorageUpdate(message)) parseStorageState(message, 0, message.size) else null
+
     private fun parseStorageState(data: ByteArray, start: Int, end: Int): StorageState? {
         try {
             if (start < 0 || end > data.size || start >= end) return null

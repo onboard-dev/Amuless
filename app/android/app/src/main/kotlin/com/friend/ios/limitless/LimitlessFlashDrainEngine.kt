@@ -208,7 +208,10 @@ class LimitlessFlashDrainEngine(
         fragmentBuffer.remove(packet.index)
         com.friend.ios.amuless.ButtonProbe.onMessage(context, complete, phase == Phase.DRAINING)
         LimitlessProtocol.parseBatteryPercent(complete)?.let { DrainSchedule.setBattery(context, it) }
-        if (LimitlessProtocol.isStorageUpdate(complete)) com.friend.ios.amuless.RecordingMonitor.onStorageUpdate(context)
+        if (LimitlessProtocol.isStorageUpdate(complete)) {
+            com.friend.ios.amuless.RecordingMonitor.onStorageUpdate(context)
+            LimitlessProtocol.parseStorageUpdate(complete)?.let { publishCapacity(it) }
+        }
 
         if (phase == Phase.DRAINING) {
             for (page in LimitlessProtocol.parsePendantMessage(complete)) {
@@ -371,6 +374,23 @@ class LimitlessFlashDrainEngine(
     private fun limitlessTxCharUuid() = "632de002-604c-446b-a80f-7963e950f3fb"
 
     private var lastCapacityLogged = ""
+
+    /** Capacity only (never the page count): the periodic update may not carry the page range. */
+    private fun publishCapacity(state: LimitlessProtocol.StorageState) {
+        if (state.totalCapturePages <= 0 || state.freeCapturePages < 0 || state.freeCapturePages > state.totalCapturePages) return
+        try {
+            prefs().edit()
+                .putLong("flutter.pendantTotalPages", state.totalCapturePages.toLong())
+                .putLong("flutter.pendantFreePages", state.freeCapturePages.toLong())
+                .apply()
+        } catch (_: Exception) {
+        }
+        val sig = "${state.freeCapturePages}/${state.totalCapturePages}"
+        if (sig != lastCapacityLogged) {
+            lastCapacityLogged = sig
+            com.friend.ios.amuless.EventLog.add(context, "ペンダントの空きページ ${state.freeCapturePages} / 総ページ ${state.totalCapturePages}(定期報告)")
+        }
+    }
 
     private fun publishStorageState(state: LimitlessProtocol.StorageState) {
         val pageCount = (state.newestFlashPage - state.oldestFlashPage + 1).coerceAtLeast(0)

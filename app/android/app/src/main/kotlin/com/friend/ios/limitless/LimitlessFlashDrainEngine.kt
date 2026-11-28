@@ -370,6 +370,8 @@ class LimitlessFlashDrainEngine(
 
     private fun limitlessTxCharUuid() = "632de002-604c-446b-a80f-7963e950f3fb"
 
+    private var lastCapacityLogged = ""
+
     private fun publishStorageState(state: LimitlessProtocol.StorageState) {
         val pageCount = (state.newestFlashPage - state.oldestFlashPage + 1).coerceAtLeast(0)
         try {
@@ -377,6 +379,11 @@ class LimitlessFlashDrainEngine(
             editor.putLong("flutter.pendantPagesStored", pageCount.toLong())
             editor.putLong("flutter.pendantTotalPages", state.totalCapturePages.toLong())
             editor.putLong("flutter.pendantFreePages", state.freeCapturePages.toLong())
+            val sig = "${state.freeCapturePages}/${state.totalCapturePages}"
+            if (sig != lastCapacityLogged) {
+                lastCapacityLogged = sig
+                com.friend.ios.amuless.EventLog.add(context, "ペンダントの空きページ ${state.freeCapturePages} / 総ページ ${state.totalCapturePages}")
+            }
             if (state.totalCapturePages > 0) {
                 val almostFull = state.freeCapturePages < state.totalCapturePages * STORAGE_FULL_FRACTION
                 editor.putBoolean("flutter.pendantStorageAlmostFull", almostFull)

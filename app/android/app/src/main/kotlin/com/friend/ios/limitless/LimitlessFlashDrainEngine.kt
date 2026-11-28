@@ -375,6 +375,8 @@ class LimitlessFlashDrainEngine(
         try {
             val editor = prefs().edit()
             editor.putLong("flutter.pendantPagesStored", pageCount.toLong())
+            editor.putLong("flutter.pendantTotalPages", state.totalCapturePages.toLong())
+            editor.putLong("flutter.pendantFreePages", state.freeCapturePages.toLong())
             if (state.totalCapturePages > 0) {
                 val almostFull = state.freeCapturePages < state.totalCapturePages * STORAGE_FULL_FRACTION
                 editor.putBoolean("flutter.pendantStorageAlmostFull", almostFull)

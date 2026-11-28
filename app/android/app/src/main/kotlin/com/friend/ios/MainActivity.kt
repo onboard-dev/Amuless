@@ -20,6 +20,9 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var bleHostApiImpl: BleHostApiImpl? = null
 
+    /** The window is transparent: Flutter draws only a bottom sheet over whatever is behind. */
+    override fun getBackgroundMode() = io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode.transparent
+
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -214,6 +217,8 @@ class MainActivity : FlutterActivity() {
                             "battery" to DrainSchedule.battery(ctx).first,
                             "batteryAt" to DrainSchedule.battery(ctx).second,
                             "pagesStored" to (flutterPrefs.all["flutter.pendantPagesStored"] as? Number)?.toLong(),
+                            "totalPages" to (flutterPrefs.all["flutter.pendantTotalPages"] as? Number)?.toLong(),
+                            "freePages" to (flutterPrefs.all["flutter.pendantFreePages"] as? Number)?.toLong(),
                             "serviceRunning" to (OmiBleForegroundService.instance != null),
                             "transcribing" to tr.running,
                             "transcribeResult" to tr.result,

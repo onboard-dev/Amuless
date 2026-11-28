@@ -10,6 +10,8 @@ class DrainStatus {
     required this.due,
     required this.draining,
     required this.pagesStored,
+    required this.totalPages,
+    required this.freePages,
     required this.progressDone,
     required this.battery,
     required this.signalAt,
@@ -32,6 +34,8 @@ class DrainStatus {
   final bool due;
   final bool draining;
   final int? pagesStored;
+  final int? totalPages; // flash capacity in pages, null until the pendant reported it
+  final int? freePages;
   final int progressDone;
   final int battery; // percent, -1 unknown
   final bool tailscaleUp;
@@ -46,6 +50,13 @@ class DrainStatus {
   final DateTime? transcribeAt;
   final int pendingFiles;
 
+  /// Share of the pendant's flash in use, 0..1, or null when the capacity is not known yet.
+  double? get storageUsed {
+    final t = totalPages, f = freePages;
+    if (t == null || f == null || t <= 0) return null;
+    return ((t - f) / t).clamp(0.0, 1.0);
+  }
+
   String get timeLabel => '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 
   factory DrainStatus.fromMap(Map<Object?, Object?> m) {
@@ -58,6 +69,8 @@ class DrainStatus {
       due: m['due'] == true,
       draining: m['draining'] == true,
       pagesStored: (m['pagesStored'] as num?)?.toInt(),
+      totalPages: (m['totalPages'] as num?)?.toInt(),
+      freePages: (m['freePages'] as num?)?.toInt(),
       battery: (m['battery'] as num?)?.toInt() ?? -1,
       signalAt: ((m['signalAt'] as num?)?.toInt() ?? 0) == 0 ? null : DateTime.fromMillisecondsSinceEpoch((m['signalAt'] as num).toInt()),
       tailscaleUp: m['tailscaleUp'] == true,

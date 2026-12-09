@@ -100,6 +100,7 @@ class _HomePageState extends State<HomePage> {
   int? _lastPages;
   DateTime? _pagesChangedAt;
   DateTime? _pagesCheckedAt;
+  final DateTime _openedAt = DateTime.now();
 
   @override
   void initState() {
@@ -164,6 +165,97 @@ class _HomePageState extends State<HomePage> {
     });
     await _pollStatus();
   }
+
+  Future<void> _processNow() async {
+    final how = await DrainSchedule.processNow();
+    if (!mounted) return;
+    _flash(how == 'no_device' ? 'ペンダントが設定されていません' : '処理を開始します');
+    await _pollStatus();
+  }
+
+  Future<void> _reconnect() async {
+    final ok = await DrainSchedule.reconnect();
+    if (!mounted) return;
+    _flash(ok ? '再接続を要求しました' : 'ペンダントが設定されていません');
+    await _pollStatus();
+  }
+
+  void _flash(String text) {
+    setState(() => _notice = text);
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  /// What is left over from a night that did not finish, as (message, button label, action) cards. Nothing
+  /// is shown while a drain or transcription is running, and today's recordings are not counted (they belong
+  /// to tonight's run). Text says what happened and what to do, without technical terms.
+  List<({String text, String? label, VoidCallback? action})> _attention() {
+    final d = drain;
+    if (d == null || ble.pendantId == null || d.draining || d.transcribing) return const [];
+    final cards = <({String text, String? label, VoidCallback? action})>[];
+    final pages = _unfetched(d);
+    final missed = d.overdue && !d.serviceRunning;
+    if (missed) {
+      cards.add((
+        text: '昨夜の自動処理が実行されませんでした。端末の省電力やアプリの終了が原因のことがあります。今から処理できます。',
+        label: '今すぐ処理する',
+        action: _processNow,
+      ));
+    } else if (d.overdue && ble.ready && pages != null && pages > 0) {
+      cards.add((
+        text: '昨日の音声がペンダントに残っています(約 ${_n(pages)} ページ)。取得して文字起こししますか?',
+        label: '今すぐ処理する',
+        action: _processNow,
+      ));
+    } else if (!ble.ready && d.canReconnect && DateTime.now().difference(_openedAt).inSeconds > 10) {
+      cards.add((text: 'ペンダントに接続できていません。近くに置いてBluetoothを確認してください。', label: '再接続', action: _reconnect));
+    }
+    final waiting = d.backlogUnsent + d.backlogUnposted;
+    if (!d.tailscaleUp && waiting > 0) {
+      cards.add((text: 'Macに接続できません。Tailscaleがオンになっているか確認してください。', label: null, action: null));
+    } else {
+      if (d.backlogUnsent > 0) {
+        cards.add((
+          text: d.transcribeResult == 'whisper_failed'
+              ? 'Macに送れませんでした(文字起こし待ち ${d.backlogUnsent}件)。Macが起きているか確認してください。'
+              : '文字起こし待ちの音声が${d.backlogUnsent}件あります。Macに送って処理しますか?',
+          label: '今すぐ処理する',
+          action: () async {
+            await DrainSchedule.transcribeNow();
+            await _pollStatus();
+          },
+        ));
+      }
+      if (d.backlogUnposted > 0) {
+        cards.add((
+          text: d.transcribeResult == 'memoria_failed'
+              ? 'Memoriaに投稿できませんでした(文字起こしは完了)。'
+              : '昨日のまとめがまだ投稿されていません(文字起こしは完了)。',
+          label: '投稿する',
+          action: () async {
+            await DrainSchedule.transcribeNow();
+            await _pollStatus();
+          },
+        ));
+      }
+    }
+    return cards;
+  }
+
+  Widget _attentionCard(({String text, String? label, VoidCallback? action}) c) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(color: _salmon, borderRadius: BorderRadius.circular(16)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(c.text, style: const TextStyle(fontSize: 13, height: 1.4, color: _ink)),
+          if (c.label != null) ...[
+            const SizedBox(height: 8),
+            _smallButton(c.label!, c.action),
+          ],
+        ]),
+      );
 
   void _refresh() {
     if (mounted) setState(() {});
@@ -466,6 +558,10 @@ class _HomePageState extends State<HomePage> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _header(),
           const SizedBox(height: 8),
+          for (final c in _attention()) ...[
+            _attentionCard(c),
+            const SizedBox(height: 8),
+          ],
           _statusChips(),
           const SizedBox(height: 8),
           if (paired) ...[

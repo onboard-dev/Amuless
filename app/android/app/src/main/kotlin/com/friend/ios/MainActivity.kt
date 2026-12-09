@@ -27,7 +27,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
 
         OmiBleManager.initialize(application)
-        com.friend.ios.amuless.EventLog.recordPastExits(applicationContext)
+        com.friend.ios.amuless.Diagnostics.onProcessStart(applicationContext, "アプリ画面")
         com.friend.ios.amuless.EventLog.add(applicationContext, "アプリ画面を開いた")
         getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
             .edit()
@@ -193,6 +193,23 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(n)
                 }
+                "processNow" -> {
+                    // Same pipeline as the nightly run: drain the pendant (starting the service if it is gone),
+                    // then transcribe whatever is waiting. Progress shows in the existing cards.
+                    val ctx = applicationContext
+                    DrainSchedule.requestNow(ctx)
+                    val svc = OmiBleForegroundService.instance
+                    val how = if (svc != null) { svc.drainTick(); "service" }
+                        else if (OmiBleForegroundService.startSavedDevice(ctx, "HomeCard")) "restarted" else "no_device"
+                    com.friend.ios.amuless.EventLog.add(ctx, "ホーム画面の「今すぐ処理する」を押した(常駐サービス: $how)")
+                    Transcriber.kick(ctx, manual = true)
+                    result.success(how)
+                }
+                "reconnect" -> {
+                    val ok = OmiBleForegroundService.startSavedDevice(applicationContext, "HomeCard")
+                    com.friend.ios.amuless.EventLog.add(applicationContext, "ホーム画面の「再接続」を押した(${if (ok) "要求を送信" else "保存された機器なし"})")
+                    result.success(ok)
+                }
                 "transcribeNow" -> {
                     Transcriber.kick(applicationContext, manual = true)
                     result.success(null)
@@ -225,6 +242,10 @@ class MainActivity : FlutterActivity() {
                             "transcribeError" to tr.error,
                             "transcribeAt" to tr.at,
                             "pendingFiles" to tr.pending,
+                            "backlogUnsent" to Transcriber.backlog(ctx).unsent,
+                            "backlogUnposted" to Transcriber.backlog(ctx).unposted,
+                            "overdue" to DrainSchedule.overdue(ctx),
+                            "canReconnect" to OmiBleForegroundService.hasSavedDevice(ctx),
                         ),
                     )
                 }

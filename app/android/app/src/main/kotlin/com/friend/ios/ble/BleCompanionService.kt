@@ -37,6 +37,8 @@ class BleCompanionService : CompanionDeviceService() {
 
     private fun handleDeviceAppeared(address: String) {
         Log.i(TAG, "Device appeared: $address")
+        com.friend.ios.amuless.Diagnostics.onProcessStart(applicationContext, "ペンダント検知(OSからの通知)")
+        com.friend.ios.amuless.EventLog.add(applicationContext, "ペンダントを検知(OSからの通知)/ 常駐サービス${if (OmiBleForegroundService.isActive()) "は動作中" else "は停止中"}")
 
         if (!hasBluetoothPermission()) return
         if (!OmiBleForegroundService.isPersistentModeEnabled(applicationContext)) {
@@ -75,6 +77,7 @@ class BleCompanionService : CompanionDeviceService() {
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "onCreate")
+        com.friend.ios.amuless.Diagnostics.onProcessStart(applicationContext, "ペンダント検知(OSからの通知)")
 
         if (!hasBluetoothPermission()) return
         if (!OmiBleForegroundService.isPersistentModeEnabled(applicationContext)) return

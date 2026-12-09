@@ -25,6 +25,10 @@ class DrainStatus {
     required this.transcribeError,
     required this.transcribeAt,
     required this.pendingFiles,
+    required this.backlogUnsent,
+    required this.backlogUnposted,
+    required this.overdue,
+    required this.canReconnect,
   });
 
   final int hour;
@@ -49,6 +53,10 @@ class DrainStatus {
   final String transcribeError;
   final DateTime? transcribeAt;
   final int pendingFiles;
+  final int backlogUnsent; // from yesterday or earlier, not transcribed yet
+  final int backlogUnposted; // from yesterday or earlier, transcribed but not in Memoria yet
+  final bool overdue; // the scheduled drain is well past due
+  final bool canReconnect; // a paired pendant is saved
 
   /// Share of the pendant's flash in use, 0..1, or null when the capacity is not known yet.
   double? get storageUsed {
@@ -88,6 +96,10 @@ class DrainStatus {
           ? DateTime.fromMillisecondsSinceEpoch((m['transcribeAt'] as num).toInt())
           : null,
       pendingFiles: (m['pendingFiles'] as num?)?.toInt() ?? 0,
+      backlogUnsent: (m['backlogUnsent'] as num?)?.toInt() ?? 0,
+      backlogUnposted: (m['backlogUnposted'] as num?)?.toInt() ?? 0,
+      overdue: m['overdue'] == true,
+      canReconnect: m['canReconnect'] == true,
     );
   }
 }
@@ -123,6 +135,13 @@ class DrainSchedule {
       _channel.invokeMethod<void>('setTime', {'hour': hour, 'minute': minute});
 
   static Future<void> transcribeNow() => _channel.invokeMethod<void>('transcribeNow');
+
+  /// The nightly pipeline on demand: drain the pendant (restarting the service if it is gone), then transcribe.
+  /// Returns 'service', 'restarted' or 'no_device'.
+  static Future<String> processNow() async => (await _channel.invokeMethod<String>('processNow')) ?? 'service';
+
+  /// Asks the service to reconnect to the saved pendant. False when no pendant is saved.
+  static Future<bool> reconnect() async => (await _channel.invokeMethod<bool>('reconnect')) ?? false;
 
   static Future<AppSettings> getSettings() async =>
       AppSettings.fromMap((await _channel.invokeMapMethod<Object?, Object?>('getSettings'))!);

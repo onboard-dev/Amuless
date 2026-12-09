@@ -114,6 +114,21 @@ object Transcriber {
         )
     }
 
+    /**
+     * What is still waiting from yesterday or earlier (today's recordings belong to tonight's run and are not counted):
+     * recordings not yet transcribed, and recordings transcribed (cached) but not yet written to Memoria. Only reads
+     * file names and sizes.
+     */
+    data class Backlog(val unsent: Int, val unposted: Int)
+
+    fun backlog(context: Context): Backlog {
+        val dir = audioDir(context) ?: return Backlog(0, 0)
+        val todayStart = java.time.LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
+        val old = RecordingFiles.pending(dir).filter { (RecordingFiles.startSec(it) ?: Long.MAX_VALUE) < todayStart }
+        val cached = old.count { RecordingFiles.transcriptCache(it).exists() }
+        return Backlog(old.size - cached, cached)
+    }
+
     /** The first configured Whisper URL that answers; the main one if none do (so the error names it). */
     private fun chooseWhisper(context: Context): WhisperClient {
         val model = AmulessSettings.whisperModel(context)

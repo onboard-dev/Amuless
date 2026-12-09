@@ -93,6 +93,10 @@ object DrainSchedule {
         return c.timeInMillis
     }
 
+    /** True once the scheduled drain is well overdue (2 h: the alarm may slip up to an hour, and a drain takes a while). */
+    fun overdue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean =
+        isDue(context, nowMs) && nowMs - latestOccurrence(context, nowMs) > 2 * 3600_000L
+
     fun isDue(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
         val done = lastDoneAt(context)
         return requestedAt(context) > done || done < latestOccurrence(context, nowMs)
@@ -117,17 +121,26 @@ object DrainSchedule {
     )
 }
 
-/** Fires at the scheduled time: re-arm tomorrow, then wake the drain engine. */
+/** Fires at the scheduled time: re-arm tomorrow, then wake the drain engine (starting the service if it is gone). */
 class DrainAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        DrainSchedule.arm(context)
+        val app = context.applicationContext
+        com.friend.ios.amuless.Diagnostics.onProcessStart(app, "毎日の取り込みアラーム")
+        val due = DrainSchedule.latestOccurrence(app, System.currentTimeMillis())
+        val lateMin = (System.currentTimeMillis() - due) / 60_000
+        DrainSchedule.arm(app)
         val service = OmiBleForegroundService.instance
+        com.friend.ios.amuless.EventLog.add(
+            app,
+            "取り込みアラームを受信(予定より ${lateMin} 分後)/ 常駐サービス${if (service != null) "は動作中" else "は停止中"} / ${com.friend.ios.amuless.Diagnostics.snapshot(app)}",
+        )
         if (service != null) {
             service.drainTick()
         } else {
-            // The BLE service is not running; the engine catches up as soon as the pendant connects
-            // (isDue stays true), so there is nothing to start from the background here.
-            Log.i("Amuless.Schedule", "alarm fired but BLE service is not running; will catch up on connect")
+            // The BLE service was killed. Try to bring it back; it then connects and the engine catches up
+            // (isDue stays true). Android may refuse a background start: that is logged, not hidden.
+            val started = OmiBleForegroundService.startSavedDevice(app, "DrainAlarm")
+            com.friend.ios.amuless.EventLog.add(app, if (started) "アラームから常駐サービスの起動を要求" else "アラームから常駐サービスを起動できません(ペンダント未設定または接続解除中)")
         }
     }
 }

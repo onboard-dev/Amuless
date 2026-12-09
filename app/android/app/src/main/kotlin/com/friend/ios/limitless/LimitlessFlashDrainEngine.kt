@@ -47,6 +47,7 @@ class LimitlessFlashDrainEngine(
         private const val STALL_CHECK_MS = 5_000L
         private const val ACK_EVERY_PAGES = 25
         private const val STORAGE_FULL_FRACTION = 0.05
+        private const val CAPACITY_LOG_EVERY_MS = 30 * 60_000L
     }
 
     private enum class Phase { IDLE, AWAITING_STATUS, DRAINING }
@@ -374,6 +375,7 @@ class LimitlessFlashDrainEngine(
     private fun limitlessTxCharUuid() = "632de002-604c-446b-a80f-7963e950f3fb"
 
     private var lastCapacityLogged = ""
+    private var lastCapacityLoggedAt = 0L
 
     /** Capacity only (never the page count): the periodic update may not carry the page range. */
     private fun publishCapacity(state: LimitlessProtocol.StorageState) {
@@ -385,9 +387,11 @@ class LimitlessFlashDrainEngine(
             e.apply()
         } catch (_: Exception) {
         }
-        val sig = "${state.freeCapturePages}/${state.totalCapturePages}/${state.oldestFlashPage}/${state.newestFlashPage}"
-        if (sig != lastCapacityLogged) {
-            lastCapacityLogged = sig
+        // The pendant reports every few seconds while recording and free pages change each time: one line per
+        // 30 minutes is plenty (it used to flood the event log and push out the night's entries).
+        val now = System.currentTimeMillis()
+        if (now - lastCapacityLoggedAt >= CAPACITY_LOG_EVERY_MS) {
+            lastCapacityLoggedAt = now
             com.friend.ios.amuless.EventLog.add(
                 context,
                 "ペンダント(定期報告): 空き ${state.freeCapturePages} / 総数 ${state.totalCapturePages} / ページ範囲 ${state.oldestFlashPage}〜${state.newestFlashPage}",

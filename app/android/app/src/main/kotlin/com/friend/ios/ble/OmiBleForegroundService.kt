@@ -139,7 +139,24 @@ class OmiBleForegroundService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to start foreground service", e)
+                com.friend.ios.amuless.EventLog.add(context, "常駐サービスを起動できませんでした(起動元 $caller): ${e.javaClass.simpleName} ${e.message?.take(120).orEmpty()}")
             }
+        }
+
+        /** Starts the service for the device saved at pairing time. False when nothing is saved (not paired / disconnected by the user). */
+        fun startSavedDevice(context: Context, caller: String): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(PREFS_USER_DISCONNECTED, false)) return false
+            val parts = prefs.getString(PREFS_KEY, null)?.split("|") ?: return false
+            if (parts.size != 2) return false
+            startService(context, parts[0], requiresBond = parts[1].toBoolean(), caller = caller)
+            return true
+        }
+
+        /** True when a paired pendant is saved (so "reconnect" has something to reconnect to). */
+        fun hasSavedDevice(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return !prefs.getBoolean(PREFS_USER_DISCONNECTED, false) && prefs.getString(PREFS_KEY, null)?.split("|")?.size == 2
         }
 
         fun stopService(context: Context) {
@@ -846,6 +863,7 @@ class OmiBleForegroundService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             val power = getSystemService(POWER_SERVICE) as PowerManager
             lifecycle(if (power.isPowerSaveMode) "low_power_on" else "low_power_off")
+            com.friend.ios.amuless.EventLog.add(applicationContext, "省電力モードが${if (power.isPowerSaveMode) "オン" else "オフ"}に変わった / ${com.friend.ios.amuless.Diagnostics.snapshot(applicationContext)}")
         }
     }
 
@@ -873,8 +891,9 @@ class OmiBleForegroundService : Service() {
         super.onCreate()
         instance = this
         lifecycle("service_start")
-        com.friend.ios.amuless.EventLog.recordPastExits(applicationContext)
-        com.friend.ios.amuless.EventLog.add(applicationContext, "サービス開始(プロセス起動または再開)")
+        com.friend.ios.amuless.Diagnostics.onProcessStart(applicationContext, "常駐サービス")
+        com.friend.ios.amuless.EventLog.add(applicationContext, "サービス開始(プロセス起動または再開)/ ${com.friend.ios.amuless.Diagnostics.snapshot(applicationContext)}")
+        startDiagnosticsHeartbeat()
         recordPermissionStates()
         // Transition guard: old builds used START_STICKY, so Android may re-deliver
         // a pending intent after process death before MainActivity initializes OmiBleManager.
@@ -989,12 +1008,37 @@ class OmiBleForegroundService : Service() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= 40) com.friend.ios.amuless.EventLog.add(applicationContext, "システムのメモリ逼迫の通知(レベル $level)")
+        if (level >= 40) com.friend.ios.amuless.EventLog.add(applicationContext, "システムのメモリ逼迫の通知(レベル $level)/ ${com.friend.ios.amuless.Diagnostics.snapshot(applicationContext)}")
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.friend.ios.amuless.EventLog.add(applicationContext, "端末全体のメモリ不足の通知 / ${com.friend.ios.amuless.Diagnostics.snapshot(applicationContext)}")
+    }
+
+    /** Saves a heartbeat each minute (what the phone looked like when we were last alive) and logs a status line every 30 min. */
+    private var heartbeatCount = 0
+    private val heartbeatTask = object : Runnable {
+        override fun run() {
+            val ctx = applicationContext
+            com.friend.ios.amuless.Diagnostics.heartbeat(ctx, "常駐サービス")
+            if (heartbeatCount++ % 30 == 0) {
+                com.friend.ios.amuless.EventLog.add(ctx, "定時の状態 / ${com.friend.ios.amuless.Diagnostics.snapshot(ctx)}")
+            }
+            handler.postDelayed(this, com.friend.ios.amuless.Diagnostics.heartbeatInterval())
+        }
+    }
+
+    private fun startDiagnosticsHeartbeat() {
+        handler.removeCallbacks(heartbeatTask)
+        heartbeatCount = 0
+        handler.post(heartbeatTask)
     }
 
     override fun onDestroy() {
         Log.d(TAG, "Service destroying")
-        com.friend.ios.amuless.EventLog.add(applicationContext, "サービス終了")
+        handler.removeCallbacks(heartbeatTask)
+        com.friend.ios.amuless.EventLog.add(applicationContext, "サービス終了(自分で停止または終了を要求された)/ ${com.friend.ios.amuless.Diagnostics.snapshot(applicationContext)}")
         isDestroying = true
         backgroundAudioStreamer.stop("service_destroyed")
         batchAudioWriter.stop("service_destroyed")

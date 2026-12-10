@@ -21,3 +21,4 @@ key.properties
 *.log
 .DS_Store
 tools/vad_proxy/hotwords.txt
+__pycache__/

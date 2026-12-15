@@ -23,6 +23,7 @@ import io
 import logging
 import os
 import re
+import shutil
 import time
 import wave
 
@@ -103,6 +104,47 @@ class RecvTimingMiddleware:
 
 
 app.add_middleware(RecvTimingMiddleware)
+
+
+MIN_FREE_MB = int(os.environ.get("MIN_FREE_MB", "300"))  # below this much free disk, uploads are refused up front
+
+
+def free_disk_mb() -> int | None:
+    """Free space on the disk the uploads are spooled to (the home volume). Does not create a file, so it works when the disk is full."""
+    try:
+        return shutil.disk_usage(os.path.expanduser("~")).free // 1_048_576
+    except OSError:
+        return None
+
+
+class DiskGuardMiddleware:
+    """Refuses a transcription upload with HTTP 507 when the disk is (nearly) full.
+
+    Starlette spools a multipart upload to a temp file; with no space left that fails deep inside body parsing
+    and the client only sees "400 There was an error parsing the body". This answers early with the actual
+    reason, and the phone shows it. (2026-12-16: the Mac's disk was full overnight and every upload failed.)
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("method") == "POST" and scope.get("path") == RecvTimingMiddleware.PATH:
+            free_mb = free_disk_mb()
+            if free_mb is not None and free_mb < MIN_FREE_MB:
+                try:
+                    log.error("refusing upload: only %d MB free on the disk (need %d MB)", free_mb, MIN_FREE_MB)
+                except Exception:
+                    pass  # logging to a full disk can fail too
+                body = JSONResponse(
+                    {"detail": f"Macのディスクの空きが足りません(残り{free_mb}MB)。空きを作ってください。"},
+                    status_code=507,
+                )
+                return await body(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+app.add_middleware(DiskGuardMiddleware)
 _lock = None  # one transcription at a time: the upstream is a single GPU
 
 
@@ -217,7 +259,7 @@ def local_transcribe(audio: np.ndarray, language: str | None, hotwords: str | No
 @app.get("/v1/amuless")
 async def amuless_info():
     """Capability probe for the Amuless app: this server accepts its raw .bin recordings directly."""
-    return {"opus_bin": True, "version": 1}
+    return {"opus_bin": True, "version": 1, "free_mb": free_disk_mb()}
 
 
 @app.get("/v1/models")

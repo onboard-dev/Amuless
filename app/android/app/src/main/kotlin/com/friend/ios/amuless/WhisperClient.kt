@@ -68,10 +68,22 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
         }
         response.use { resp ->
             val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IOException("whisper HTTP ${resp.code}: ${text.take(200)}")
+            if (!resp.isSuccessful) throw IOException(failureMessage(resp.code, text))
             val (segments, dropped) = parseWithStats(text)
             lastDropped = dropped
             return segments
+        }
+    }
+
+    /** A readable reason for a failed request: the server's own `detail` when it sent one, plus a hint for the disk-full case. */
+    private fun failureMessage(code: Int, body: String): String {
+        val detail = try { JSONObject(body).optString("detail").takeIf { it.isNotEmpty() } } catch (_: Exception) { null }
+        return when {
+            code == 507 && detail != null -> detail
+            // Starlette answers 400 "error parsing the body" when it cannot spool the upload (e.g. the Mac's disk is full).
+            code == 400 && body.contains("parsing the body") ->
+                "サーバーが音声を受け取れませんでした(HTTP 400)。Mac のディスクの空きがない可能性があります。"
+            else -> "whisper HTTP $code: ${detail ?: body.take(200)}"
         }
     }
 

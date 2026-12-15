@@ -136,11 +136,24 @@ object Transcriber {
         for ((i, url) in urls.withIndex()) {
             val client = WhisperClient(url, model)
             if (client.ping() == null) {
-                if (i > 0) EventLog.add(context, "メインの Whisper につながらないため、予備の URL を使用")
+                // Retries run every few minutes: say it once an hour, not every time.
+                if (i > 0 && System.currentTimeMillis() - prefs(context).getLong("fallback_logged_at", 0L) > 3600_000L) {
+                    prefs(context).edit().putLong("fallback_logged_at", System.currentTimeMillis()).apply()
+                    EventLog.add(context, "メインの Whisper につながらないため、予備の URL を使用")
+                }
                 return client
             }
         }
         return WhisperClient(urls.firstOrNull().orEmpty(), model)
+    }
+
+    /** Puts a failure in the event log when it is new, or at most every 30 minutes (retries come every 2). */
+    private fun logFailure(context: Context, line: String) {
+        val p = prefs(context)
+        if (line != p.getString("fail_logged", "") || System.currentTimeMillis() - p.getLong("fail_logged_at", 0L) > 30 * 60_000L) {
+            p.edit().putString("fail_logged", line).putLong("fail_logged_at", System.currentTimeMillis()).apply()
+            EventLog.add(context, line)
+        }
     }
 
     private fun record(context: Context, result: String, error: String = "", retryable: Boolean = false) {
@@ -235,6 +248,7 @@ object Transcriber {
                 Log.w(TAG, "transcribe failed for ${bin.name}: ${e.message}")
                 val unreachable = e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException
                 val detail = e.message ?: e.javaClass.simpleName
+                logFailure(context, "文字起こしに失敗(${bin.name.takeLast(14)}): $detail")
                 record(
                     context, "whisper_failed",
                     if (unreachable) "Whisper サーバー(Mac)につながりません。Tailscale がオンか、Mac が起きているか確認してください。2分ごとに自動でやり直します。($detail)" else detail,
@@ -283,6 +297,7 @@ object Transcriber {
                     notes++
                 } catch (e: MemoriaException) {
                     Log.w(TAG, "memoria failed: ${e.message}")
+                    logFailure(context, "Memoria への投稿に失敗: ${e.message}")
                     record(context, "memoria_failed", e.message.orEmpty(), retryable = e.retryable)
                     return
                 }
@@ -294,8 +309,9 @@ object Transcriber {
                 bin.renameTo(File(bin.parentFile, bin.name + RecordingFiles.DONE_SUFFIX))
             }
         }
-        prefs(context).edit().putBoolean(REPLACE_NEXT, false).apply()
+        prefs(context).edit().putBoolean(REPLACE_NEXT, false).putString("fail_logged", "").apply()
         record(context, if (notes == 0) "no_speech" else "ok")
+        EventLog.add(context, "文字起こしが完了: ${files.size} 件、ノート $notes 件")
         Log.i(TAG, "done: ${files.size} file(s), $notes note(s)")
     }
 

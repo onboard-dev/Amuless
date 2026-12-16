@@ -274,15 +274,42 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
 
+    // A hidden screen still holds the Flutter engine and its GPU buffers (~90 MB). The foreground service
+    // shares this process, and under memory pressure the system kills the biggest one: so close the
+    // screen a little after it goes out of sight. The service keeps running; the task stays in recents.
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var closedByIdle = false
+    private val closeWhenHidden = Runnable {
+        closedByIdle = true
+        com.friend.ios.amuless.EventLog.add(applicationContext, "画面が見えなくなって${HIDDEN_CLOSE_MS / 1000}秒たったので、画面のメモリを解放(サービスは動作を継続)")
+        finish()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        uiHandler.removeCallbacks(closeWhenHidden)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        uiHandler.removeCallbacks(closeWhenHidden)
+        uiHandler.postDelayed(closeWhenHidden, HIDDEN_CLOSE_MS)
+    }
+
     override fun onDestroy() {
+        uiHandler.removeCallbacks(closeWhenHidden)
         OmiBleManager.isFlutterAlive = false
         getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
             .edit()
             .putBoolean("flutter.nativeBleForegroundReady", false)
             .apply()
-        if (isFinishing && !OmiBleForegroundService.isPersistentModeEnabled(this)) {
+        if (isFinishing && !closedByIdle && !OmiBleForegroundService.isPersistentModeEnabled(this)) {
             OmiBleForegroundService.stopService(this)
         }
         super.onDestroy()
+    }
+
+    companion object {
+        private const val HIDDEN_CLOSE_MS = 30_000L
     }
 }

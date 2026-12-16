@@ -46,6 +46,18 @@ class WhisperClient(private val baseUrl: String, private val model: String) {
         false
     }
 
+    /** Free space on the server's disk in MB (the Amuless VAD server reports it), or null when unknown/unreachable. */
+    fun freeDiskMb(): Long? = try {
+        val req = Request.Builder().url("$baseUrl/amuless").get().build()
+        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use {
+                if (it.code !in 200..299) null
+                else JSONObject(it.body?.string().orEmpty()).takeIf { j -> j.has("free_mb") && !j.isNull("free_mb") }?.getLong("free_mb")
+            }
+    } catch (_: Exception) {
+        null
+    }
+
     /** Sends a raw Opus `.bin` recording (see [supportsOpusBin]). */
     @Throws(IOException::class)
     fun transcribeBin(bin: File): List<Segment> = transcribe(bin, "application/octet-stream")

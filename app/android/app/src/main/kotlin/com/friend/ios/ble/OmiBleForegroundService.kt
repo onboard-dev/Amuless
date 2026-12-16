@@ -1024,6 +1024,7 @@ class OmiBleForegroundService : Service() {
             com.friend.ios.amuless.Diagnostics.heartbeat(ctx, "常駐サービス")
             if (heartbeatCount++ % 30 == 0) {
                 com.friend.ios.amuless.EventLog.add(ctx, "定時の状態 / ${com.friend.ios.amuless.Diagnostics.snapshot(ctx)}")
+                Thread { try { com.friend.ios.amuless.MacDiskMonitor.check(ctx) } catch (_: Exception) {} }.start()
             }
             handler.postDelayed(this, com.friend.ios.amuless.Diagnostics.heartbeatInterval())
         }

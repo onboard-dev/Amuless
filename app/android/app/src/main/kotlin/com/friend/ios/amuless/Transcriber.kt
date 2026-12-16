@@ -231,6 +231,7 @@ object Transcriber {
         val whisper = chooseWhisper(context)
         activeWhisper = whisper
         // The Amuless VAD server decodes the raw .bin itself: no phone-side decode, ~1/12 of the upload.
+        MacDiskMonitor.check(context, whisper) // warns when the Mac is nearly out of disk
         val rawBin = whisper.supportsOpusBin()
         if (rawBin) Log.i(TAG, "server takes raw .bin recordings; skipping the phone-side decode")
         val memoria = MemoriaClient(AmulessSettings.memoriaUrl(context), AmulessSettings.token(context)!!, AmulessSettings.notebookId(context))

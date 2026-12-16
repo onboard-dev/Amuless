@@ -10,8 +10,8 @@ import android.os.Build
 
 /**
  * Warns when the Mac running the Whisper server is nearly out of disk space. A full disk made
- * every upload fail overnight once. The server reports its free space on `GET /amuless`;
- * the always-on service calls [check] every 30 minutes (network, so off the main thread).
+ * every upload fail overnight once. The server reports its free space on `GET /amuless`; the
+ * transcriber asks once just before it starts uploading (no periodic polling, to spare the battery).
  */
 object MacDiskMonitor {
     private const val PREFS = "amuless_macdisk"
@@ -28,14 +28,9 @@ object MacDiskMonitor {
         return if (p.contains("free_mb")) p.getLong("free_mb", 0L) to p.getLong("at", 0L) else null
     }
 
-    fun check(c: Context) {
-        val settings = AmulessSettings.whisperModel(c)
-        var free: Long? = null
-        for (url in AmulessSettings.whisperUrls(c)) {
-            free = WhisperClient(url, settings).freeDiskMb()
-            if (free != null) break
-        }
-        if (free == null) return // unreachable or a plain Whisper server: nothing to say
+    /** Called right before uploading, with the server about to be used: one request, no background polling. */
+    fun check(c: Context, whisper: WhisperClient) {
+        val free = whisper.freeDiskMb() ?: return // unreachable or a plain Whisper server: nothing to say
         val now = System.currentTimeMillis()
         val p = prefs(c)
         p.edit().putLong("free_mb", free).putLong("at", now).apply()
